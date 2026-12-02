@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import api, { CURRENCIES, fmtMoney, fmtDate, formatApiError, postCreate } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
@@ -13,7 +13,7 @@ import { takeSharedReceipt } from "@/lib/sharedReceipt";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import ConfirmDialog from "@/components/ConfirmDialog";
-import { Plus, Trash2, Pencil, FileDown, FileUp, X, Repeat, CreditCard, Check, SlidersHorizontal, ChevronDown } from "lucide-react";
+import { Plus, Trash2, Pencil, FileDown, FileUp, X, Repeat, CreditCard, Check, SlidersHorizontal, ChevronDown, ArrowUp, ArrowDown, ArrowUpDown } from "lucide-react";
 import { toast } from "sonner";
 import { exportCSV } from "@/lib/exporters";
 import { useIsDesktop } from "@/hooks/useMediaQuery";
@@ -25,6 +25,39 @@ const STATUS_LABEL = { paid: tr("Pago"), pending: tr("Pendente"), cancelled: tr(
 const TYPE_LABEL = { income: tr("Receita"), expense: tr("Despesa"), transfer: tr("Transferência") };
 const MONTHS = getMonthNames("short");
 const PERIOD_KEY = "aura_period";
+const SORT_FIELDS = ["date", "description", "category", "person", "type", "status", "amount"];
+const SORT_LABELS = {
+  date: "Data", description: "Descrição", category: "Categoria", person: "Pessoa",
+  type: "Tipo", status: "Status", amount: "Valor",
+};
+
+export function sortTransactions(items, sort, categories = []) {
+  if (!sort?.field || !sort?.direction) return items;
+  const categoryNames = new Map(categories.map(category => [category.id, tr(category.name)]));
+  const getValue = (item) => {
+    switch (sort.field) {
+      case "date": return item.date || "";
+      case "description": return item.description || "";
+      case "category": return categoryNames.get(item.category_id) || "";
+      case "person": return item.person?.name || "";
+      case "type": return TYPE_LABEL[item.type] || item.type || "";
+      case "status": return STATUS_LABEL[item.status] || item.status || "";
+      case "amount": return Number(item.amount) || 0;
+      default: return "";
+    }
+  };
+  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+  const sign = sort.direction === "asc" ? 1 : -1;
+  return items.map((item, index) => ({ item, index })).sort((a, b) => {
+    const first = getValue(a.item);
+    const second = getValue(b.item);
+    const comparison = sort.field === "amount"
+      ? first - second
+      : collator.compare(String(first), String(second));
+    return sign * comparison || a.index - b.index;
+  }).map(({ item }) => item);
+}
+
 function readSavedPeriod() {
   try { return JSON.parse(localStorage.getItem(PERIOD_KEY)) || null; } catch { return null; }
 }
@@ -80,6 +113,28 @@ export default function Transactions() {
   const [selected, setSelected] = useState([]);
   const [bulkConfirm, setBulkConfirm] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [sort, setSort] = useState({ field: null, direction: null });
+  const sortedItems = useMemo(() => sortTransactions(items, sort, cats), [items, sort, cats]);
+  const cycleSort = (field) => setSort(current => {
+    if (current.field !== field) return { field, direction: "asc" };
+    if (current.direction === "asc") return { field, direction: "desc" };
+    return { field: null, direction: null };
+  });
+  const sortHeader = (field) => {
+    const active = sort.field === field;
+    const Icon = !active ? ArrowUpDown : sort.direction === "asc" ? ArrowUp : ArrowDown;
+    const label = tr(SORT_LABELS[field]);
+    const next = !active ? tr("crescente") : sort.direction === "asc" ? tr("decrescente") : tr("original");
+    return (
+      <button type="button" onClick={() => cycleSort(field)}
+        className="inline-flex items-center gap-1.5 rounded px-1 py-1 hover:bg-[#E5E4E0] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#061B4A]"
+        title={`${label}: ${next}`} aria-label={`${label}: ${next}`}
+        data-testid={`sort-${field}`}>
+        <span>{label}</span>
+        <Icon size={14} aria-hidden="true" className={active ? "text-[#061B4A]" : "opacity-50"} />
+      </button>
+    );
+  };
   const isDesktop = useIsDesktop();
   const themed = useThemedColor();
   const loadRequestRef = useRef(0);
@@ -988,10 +1043,29 @@ export default function Transactions() {
 
       {!isDesktop && (
         <div className="space-y-2" data-testid="tx-mobile-list">
+          <div className="flex items-center gap-2">
+            <label htmlFor="tx-mobile-sort" className="text-sm font-medium">{tr("Ordenar por")}</label>
+            <select id="tx-mobile-sort" data-testid="tx-mobile-sort"
+              className="min-w-0 flex-1 rounded-lg border border-[#E5E4E0] bg-white px-2 py-2 text-sm"
+              value={sort.field ? `${sort.field}:${sort.direction}` : ""}
+              onChange={event => {
+                if (!event.target.value) setSort({ field: null, direction: null });
+                else {
+                  const [field, direction] = event.target.value.split(":");
+                  setSort({ field, direction });
+                }
+              }}>
+              <option value="">{tr("Ordem original")}</option>
+              {SORT_FIELDS.flatMap(field => [
+                <option key={`${field}:asc`} value={`${field}:asc`}>{tr(SORT_LABELS[field])} ↑</option>,
+                <option key={`${field}:desc`} value={`${field}:desc`}>{tr(SORT_LABELS[field])} ↓</option>,
+              ])}
+            </select>
+          </div>
           {items.length === 0 && (
             <div className="card-soft text-center py-12 text-[#6B7068]">{tr("Nenhum lançamento")}</div>
           )}
-          {items.map(t => {
+          {sortedItems.map(t => {
             const cat = cats.find(c => c.id === t.category_id);
             return (
               <div key={t.id} data-testid={`tx-row-${t.id}`}
@@ -1037,13 +1111,13 @@ export default function Transactions() {
                   data-testid="bulk-select-all" className="accent-[#061B4A] w-4 h-4 cursor-pointer"
                   disabled={selectableIds().length === 0} />
               </th>
-              <th className="text-left py-3 px-4">{tr("Data")}</th>
-              <th className="text-left py-3 px-4">{tr("Descrição")}</th>
-              <th className="text-left py-3 px-4">{tr("Categoria")}</th>
-              <th className="text-left py-3 px-4">{tr("Pessoa")}</th>
-              <th className="text-left py-3 px-4">{tr("Tipo")}</th>
-              <th className="text-left py-3 px-4">{tr("Status")}</th>
-              <th className="text-right py-3 px-4">{tr("Valor")}</th>
+              <th scope="col" aria-sort={sort.field === "date" ? (sort.direction === "asc" ? "ascending" : "descending") : "none"} className="text-left py-3 px-4">{sortHeader("date")}</th>
+              <th scope="col" aria-sort={sort.field === "description" ? (sort.direction === "asc" ? "ascending" : "descending") : "none"} className="text-left py-3 px-4">{sortHeader("description")}</th>
+              <th scope="col" aria-sort={sort.field === "category" ? (sort.direction === "asc" ? "ascending" : "descending") : "none"} className="text-left py-3 px-4">{sortHeader("category")}</th>
+              <th scope="col" aria-sort={sort.field === "person" ? (sort.direction === "asc" ? "ascending" : "descending") : "none"} className="text-left py-3 px-4">{sortHeader("person")}</th>
+              <th scope="col" aria-sort={sort.field === "type" ? (sort.direction === "asc" ? "ascending" : "descending") : "none"} className="text-left py-3 px-4">{sortHeader("type")}</th>
+              <th scope="col" aria-sort={sort.field === "status" ? (sort.direction === "asc" ? "ascending" : "descending") : "none"} className="text-left py-3 px-4">{sortHeader("status")}</th>
+              <th scope="col" aria-sort={sort.field === "amount" ? (sort.direction === "asc" ? "ascending" : "descending") : "none"} className="text-right py-3 px-4">{sortHeader("amount")}</th>
               <th></th>
             </tr>
           </thead>
@@ -1051,7 +1125,7 @@ export default function Transactions() {
             {items.length === 0 && (
               <tr><td colSpan={9} className="text-center py-12 text-[#6B7068]">{tr("Nenhum lançamento")}</td></tr>
             )}
-            {items.map(t => {
+            {sortedItems.map(t => {
               const cat = cats.find(c => c.id === t.category_id);
               return (
                 <tr key={t.id} className={`border-b border-[#E5E4E0] ${t.overdue ? "bg-red-50/60" : ""} ${selected.includes(t.id) ? "bg-[#F1EFE7]" : ""}`} data-testid={`tx-row-${t.id}`}>
