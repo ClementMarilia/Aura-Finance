@@ -1,12 +1,12 @@
 import { lazy, Suspense, useEffect } from "react";
 import "@/App.css";
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
-import { Toaster } from "sonner";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import InstallPrompt from "@/components/InstallPrompt";
 
 import { translate as tr } from "@/i18n";
 
+const Toaster = lazy(() => import("sonner").then(module => ({ default: module.Toaster })));
 const PWAUpdatePrompt = lazy(() => import("@/components/PWAUpdatePrompt"));
 const Login = lazy(() => import("@/pages/Login"));
 const Register = lazy(() => import("@/pages/Register"));
@@ -77,7 +77,7 @@ function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
-        <Toaster position="top-right" richColors />
+        <Suspense fallback={null}><Toaster position="top-right" richColors /></Suspense>
         <InstallPrompt />
         <Suspense fallback={null}><PWAUpdatePrompt /></Suspense>
         <Suspense fallback={<RouteLoading />}>
